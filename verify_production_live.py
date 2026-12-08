@@ -149,6 +149,38 @@ def verify_discovery(suite: Suite, client: httpx.Client) -> None:
         Row("GET /openapi.json", str(spec.status_code), f"v{info.get('version')}", "n/a (public)")
     )
 
+    print("\n## GET /.well-known/x402.txt")
+    card = client.get("/.well-known/x402.txt")
+    suite.check(card.status_code == 200, "status is 200", str(card.status_code))
+    suite.check("text/plain" in (card.headers.get("content-type") or ""), "content-type text/plain")
+    suite.check("protocol: x402" in card.text, "declares protocol x402")
+    suite.check("network: eip155:8453" in card.text, "declares Base CAIP-2")
+    suite.check(BASE_USDC in card.text, "lists Base USDC contract")
+    for path, _price, _amount in FEATURED:
+        suite.check(path in card.text, f"x402.txt lists {path}")
+    suite.check("/mcp" in card.text, "links /mcp")
+    suite.check("/llms.txt" in card.text, "links /llms.txt")
+    suite.check("/openapi.json" in card.text, "links /openapi.json")
+    suite.rows.append(Row("GET /.well-known/x402.txt", str(card.status_code), "discovery", "n/a (public)"))
+
+    print("\n## GET /.well-known/agent-card.json")
+    agent = client.get("/.well-known/agent-card.json")
+    suite.check(agent.status_code == 200, "status is 200", str(agent.status_code))
+    try:
+        body = agent.json()
+        prices = {item.get("path"): item.get("price") for item in (body.get("endpoints") or [])}
+        suite.check(body.get("protocol") == "x402", "protocol is x402", str(body.get("protocol")))
+        suite.check(
+            (body.get("payment") or {}).get("assetContract") == BASE_USDC,
+            "assetContract is Base USDC",
+            str((body.get("payment") or {}).get("assetContract")),
+        )
+        for path, price, _amount in FEATURED:
+            suite.check(prices.get(path) == price, f"agent-card {path} {price}", str(prices.get(path)))
+    except json.JSONDecodeError:
+        suite.check(False, "JSON body", agent.text[:160])
+    suite.rows.append(Row("GET /.well-known/agent-card.json", str(agent.status_code), "discovery", "n/a (public)"))
+
     print("\n## GET /.well-known/mcp")
     mcp = client.get("/.well-known/mcp")
     suite.check(mcp.status_code == 200, "status is 200", str(mcp.status_code))

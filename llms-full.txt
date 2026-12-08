@@ -9,7 +9,8 @@
 - Base URL: https://x402-markdown-scraper.onrender.com
 - MCP server (Streamable HTTP, stateless): https://x402-markdown-scraper.onrender.com/mcp
 - OpenAPI 3 spec: https://x402-markdown-scraper.onrender.com/openapi.json · Swagger UI: https://x402-markdown-scraper.onrender.com/docs
-- Short manifest: https://x402-markdown-scraper.onrender.com/llms.txt · MCP tool card: https://x402-markdown-scraper.onrender.com/.well-known/mcp
+- Short manifest: https://x402-markdown-scraper.onrender.com/llms.txt · Full: https://x402-markdown-scraper.onrender.com/llms-full.txt · MCP tool card: https://x402-markdown-scraper.onrender.com/.well-known/mcp
+- Protocol card: https://x402-markdown-scraper.onrender.com/.well-known/x402.txt · Agent card: https://x402-markdown-scraper.onrender.com/.well-known/agent-card.json
 - Machine catalog: https://x402-markdown-scraper.onrender.com/v1/catalog
 - Browser playground: https://x402-markdown-scraper.onrender.com/#playground
 - Python client: `pip install x402-scraper` (PyPI package `x402-scraper`, import `x402_scraper`)

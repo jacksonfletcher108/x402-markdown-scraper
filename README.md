@@ -1,12 +1,20 @@
 # x402 Web Markdown Scraper
 
+<!-- After registering https://x402-markdown-scraper.onrender.com/mcp at https://glama.ai/mcp/connectors, replace GLAMA_ID and uncomment:
+[![x402 Web Markdown Scraper MCP connector](https://glama.ai/mcp/connectors/GLAMA_ID/badges/score.svg)](https://glama.ai/mcp/connectors/GLAMA_ID)
+-->
+
 **Pay-per-request web scraping API and MCP web scraper for AI agents.** Turn any URL or PDF into clean Markdown for LLM context windows, and pay per call with **Base USDC micro-payments** over [x402](https://www.x402.org/) (HTTP 402). No account, no API key, no subscription.
 
 - Live service: https://x402-markdown-scraper.onrender.com
 - MCP server (Streamable HTTP): `https://x402-markdown-scraper.onrender.com/mcp`
-- Python client: `pip install x402-scraper`
+- Python client: `pip install x402-scraper` (v0.5.0+)
 - Try it in your browser with MetaMask, Coinbase Wallet, Rabby or WalletConnect: https://x402-markdown-scraper.onrender.com/#playground
-- For agents and crawlers: [`/llms.txt`](https://x402-markdown-scraper.onrender.com/llms.txt) · [`/llms-full.txt`](https://x402-markdown-scraper.onrender.com/llms-full.txt) · [`/openapi.json`](https://x402-markdown-scraper.onrender.com/openapi.json) · [`/.well-known/mcp`](https://x402-markdown-scraper.onrender.com/.well-known/mcp)
+- Agent discovery (all unpaid):
+  - [`/llms.txt`](https://x402-markdown-scraper.onrender.com/llms.txt) · [`/llms-full.txt`](https://x402-markdown-scraper.onrender.com/llms-full.txt)
+  - [`/openapi.json`](https://x402-markdown-scraper.onrender.com/openapi.json) · [`/v1/catalog`](https://x402-markdown-scraper.onrender.com/v1/catalog)
+  - [`/.well-known/x402.txt`](https://x402-markdown-scraper.onrender.com/.well-known/x402.txt) · [`/.well-known/agent-card.json`](https://x402-markdown-scraper.onrender.com/.well-known/agent-card.json)
+  - [`/.well-known/mcp`](https://x402-markdown-scraper.onrender.com/.well-known/mcp)
 
 ## Pricing
 
@@ -18,7 +26,7 @@
 | PDF URL → structured Markdown | $0.05 | `GET/POST /v1/parse-pdf` | `doc_pdf` |
 | Same-host crawl, depth 1–3 | $0.15 | `GET/POST /v1/deep-crawl` | `site_crawl` |
 
-Also: `/v1/title` $0.001, `/v1/text` $0.005, `/v1/outline` $0.005, `/v1/links` $0.005.
+Also: `/v1/title` $0.001, `/v1/text` $0.005, `/v1/outline` $0.005, `/v1/links` $0.005. There is no `/v1/metadata` alias; Open Graph / JSON-LD is **`GET/POST /v1/extract-metadata`** at $0.01.
 
 Payment is the x402 v2 `exact` scheme: an EIP-3009 `TransferWithAuthorization` of USDC on Base (`eip155:8453`, contract `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`). Your agent only signs, so it needs no ETH for gas. If a request fails (bad URL, source error, timeout), the payment is not settled.
 
@@ -114,6 +122,35 @@ Point any MCP client at the Streamable HTTP endpoint:
 ```
 
 `initialize` and `tools/list` are free. `tools/call` is paid with x402's MCP transport: an unpaid call returns `isError: true` with the `PaymentRequired` object in `structuredContent`. Retry with the signed payload in `params._meta["x402/payment"]`, and the receipt comes back in `result._meta["x402/payment-response"]`. Clients without x402 support, such as Claude Desktop and Cursor today, can list the tools but get the payment request instead of a result.
+
+## How to read 402s, 404s, logs, and Base transfers
+
+**HTTP 402 on `/v1/*` is the product working.** An unpaid probe (no `PAYMENT-SIGNATURE`) must return `402` plus `PAYMENT-REQUIRED`. That is a price tag, not an outage. A paid retry that still returns `402` means the signature was missing, malformed, expired, for the wrong `amount`/`payTo`/`asset`, or the facilitator rejected it — look at the decoded `PAYMENT-REQUIRED` `error` field.
+
+**HTTP 200 plus `PAYMENT-RESPONSE`** means Exact USDC settled on Base and the SKU JSON is in the body. Repeat paid calls can still return `200` with `"cached": true`; they still pay.
+
+**HTTP 400 / 413 / 422 / 502 / 504** on a paid path means the URL or source failed *after* auth. Those are not settled (you are not charged). **404** on `/v1/scrape` would be a bug; **404** on random paths (`/wp-admin`, `/.env`, `/v1/metadata`) is scanners. `/v1/metadata` is not a route — use `/v1/extract-metadata`.
+
+**Normal log lines** (logger `x402.shop`):
+
+- `x402 request GET /v1/scrape payment_signature=False` then `x402 response GET /v1/scrape payment_signature=False status=402` — unpaid probe.
+- Same with `payment_signature=True` and `status=200` — settled.
+- `payment_signature=True` with `status=402` — header present but verify failed.
+- `x402 payment verified is_valid=True` / `x402 payment settled transaction=0x…` — facilitator accepted and submitted the EIP-3009 transfer.
+- `x402 payment verify failed:` — treat as a bad payload, not an incident.
+
+**Suspicious log lines:** `payment_signature=True` with `status=500`, repeated `verify failed` from one IP with garbage signatures, or a **200 on a paid path with `payment_signature=False`** (paywall bypass). HEAD `/` returning 200 with an empty body is expected (Coinbase Wallet probe).
+
+**Base wallet transfers:** the shop charges **exact SKU amounts** in USDC (6 decimals): 10000 ($0.01), 20000 ($0.02), 50000 ($0.05), 150000 ($0.15), plus the optional SKUs (1000 / 5000). The facilitator submits `TransferWithAuthorization` to `PAYMENT_WALLET_ADDRESS`. Tiny inbound USDC (1–100 atomic units, often from a brand-new wallet) is **address poisoning / dust**, not a scrape payment — do not copy that sender as `payTo` and do not treat it as revenue. ETH or other tokens inbound are unrelated. Outbound USDC of those exact amounts from a payer to your `payTo` with a matching `PAYMENT-RESPONSE` tx hash is a real sale.
+
+## Smoke test
+
+```powershell
+python verify_production_live.py
+# or: python verify_production_live.py --base https://x402-markdown-scraper.onrender.com
+```
+
+Expect `200` on `/health`, `/`, `/v1/catalog`, `/llms.txt`, `/openapi.json`, `/.well-known/x402.txt`, `/.well-known/agent-card.json`, `/.well-known/mcp`; `405` on `GET /mcp`; `402` plus `PAYMENT-REQUIRED` on unpaid `GET/POST` of every featured `/v1/` SKU.
 
 ## Limits
 

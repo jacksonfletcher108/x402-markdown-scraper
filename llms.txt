@@ -12,9 +12,11 @@ Asset: USDC on Base. Networks: eip155:8453, eip155:84532
 
 - [Health](https://x402-markdown-scraper.onrender.com/health): GET /health — keep-alive liveness
 - [Catalog](https://x402-markdown-scraper.onrender.com/v1/catalog): GET /v1/catalog — machine-readable SKUs
-- [OpenAPI](https://x402-markdown-scraper.onrender.com/openapi.json): GET /openapi.json — request/response schemas
+- [OpenAPI](https://x402-markdown-scraper.onrender.com/openapi.json): GET /openapi.json — request/response schemas and x-x402 prices
 - [MCP server](https://x402-markdown-scraper.onrender.com/mcp): POST /mcp — Streamable HTTP MCP; tools/call paid via x402 in _meta
 - [MCP](https://x402-markdown-scraper.onrender.com/.well-known/mcp): GET /.well-known/mcp — agent tool card
+- [x402.txt](https://x402-markdown-scraper.onrender.com/.well-known/x402.txt): GET /.well-known/x402.txt — protocol, Base USDC, SKU prices
+- [Agent card](https://x402-markdown-scraper.onrender.com/.well-known/agent-card.json): GET /.well-known/agent-card.json — capabilities JSON
 - [Plugin](https://x402-markdown-scraper.onrender.com/.well-known/ai-plugin.json): GET /.well-known/ai-plugin.json
 - [llms.txt](https://x402-markdown-scraper.onrender.com/llms.txt): this file
 - [llms-full.txt](https://x402-markdown-scraper.onrender.com/llms-full.txt): full reference — schemas, x402 headers, sample payloads, USDC contract

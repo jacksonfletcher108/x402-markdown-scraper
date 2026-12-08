@@ -395,9 +395,12 @@ def public_catalog(
             "free": [
                 "GET /health",
                 "GET /llms.txt",
+                "GET /llms-full.txt",
                 "GET /openapi.json",
                 "GET /v1/catalog",
                 "GET /.well-known/mcp",
+                "GET /.well-known/x402.txt",
+                "GET /.well-known/agent-card.json",
                 "POST /mcp (initialize, tools/list; tools/call is paid)",
                 "GET /.well-known/ai-plugin.json",
             ],

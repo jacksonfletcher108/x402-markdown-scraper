@@ -7,7 +7,10 @@
   "homepage": "https://x402-markdown-scraper.onrender.com",
   "openapi": "https://x402-markdown-scraper.onrender.com/openapi.json",
   "wellKnownMcp": "https://x402-markdown-scraper.onrender.com/.well-known/mcp",
+  "wellKnownX402": "https://x402-markdown-scraper.onrender.com/.well-known/x402.txt",
+  "wellKnownAgentCard": "https://x402-markdown-scraper.onrender.com/.well-known/agent-card.json",
   "llmsTxt": "https://x402-markdown-scraper.onrender.com/llms.txt",
+  "llmsFullTxt": "https://x402-markdown-scraper.onrender.com/llms-full.txt",
   "auth": {
     "type": "x402",
     "scheme": "exact",

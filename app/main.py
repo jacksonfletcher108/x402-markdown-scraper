@@ -20,7 +20,15 @@ from app.cache import cache
 from app.catalog import PRODUCTS, public_catalog
 from app.config import get_settings
 from app.crawl import deep_crawl
-from app.discovery import ai_plugin_manifest, llms_full_txt, llms_txt, mcp_manifest, x402_openapi_extension
+from app.discovery import (
+    agent_card,
+    ai_plugin_manifest,
+    llms_full_txt,
+    llms_txt,
+    mcp_manifest,
+    x402_openapi_extension,
+    x402_txt,
+)
 from app.mcp_server import McpServer
 from app.playground import PLAYGROUND_CSS, playground_html
 from app.models import (
@@ -273,6 +281,8 @@ def _storefront_html() -> str:
       <a href="/llms.txt">llms.txt</a>
       <a href="/openapi.json">openapi.json</a>
       <a href="/.well-known/mcp">/.well-known/mcp</a>
+      <a href="/.well-known/x402.txt">/.well-known/x402.txt</a>
+      <a href="/.well-known/agent-card.json">/.well-known/agent-card.json</a>
     </nav>
     <h2>Featured SKUs</h2>
     <div class="grid">{"".join(cards)}</div>
@@ -330,7 +340,17 @@ async def llms_full() -> str:
     return llms_full_txt(settings)
 
 
-_CRAWLER_PATHS = ("/", "/llms.txt", "/llms-full.txt", "/openapi.json", "/docs", "/.well-known/mcp", "/v1/catalog")
+_CRAWLER_PATHS = (
+    "/",
+    "/llms.txt",
+    "/llms-full.txt",
+    "/openapi.json",
+    "/docs",
+    "/.well-known/mcp",
+    "/.well-known/x402.txt",
+    "/.well-known/agent-card.json",
+    "/v1/catalog",
+)
 
 
 @app.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
@@ -353,6 +373,23 @@ async def sitemap() -> Response:
 async def well_known_mcp() -> dict:
     """Unpaid machine-readable tool list for MCP / x402 agents."""
     return mcp_manifest(settings)
+
+
+@app.get(
+    "/.well-known/x402.txt",
+    response_class=PlainTextResponse,
+    tags=["Discovery"],
+    summary="x402 protocol card",
+)
+async def well_known_x402() -> str:
+    """Unpaid text/plain: protocol, Base USDC, SKU prices, and discovery links."""
+    return x402_txt(settings)
+
+
+@app.get("/.well-known/agent-card.json", tags=["Discovery"], summary="Agent capability card")
+async def well_known_agent_card() -> dict:
+    """Unpaid JSON: capabilities, pricing tiers, endpoints, and Exact USDC payment specs."""
+    return agent_card(settings)
 
 
 @app.get("/.well-known/ai-plugin.json")
@@ -681,14 +718,45 @@ def custom_openapi() -> dict:
         description=app.description,
         routes=app.routes,
     )
+    schema["openapi"] = "3.0.3"
     schema["info"]["x-x402"] = x402_openapi_extension(settings)
+    components = schema.setdefault("components", {})
+    components.setdefault("securitySchemes", {})["x402"] = {
+        "type": "apiKey",
+        "in": "header",
+        "name": "PAYMENT-SIGNATURE",
+        "description": (
+            "Base64 JSON PaymentPayload (x402 v2 Exact). Unpaid calls return HTTP 402 "
+            "with PAYMENT-REQUIRED. On success the server returns PAYMENT-RESPONSE."
+        ),
+    }
     payment_required = {
         "description": "Payment required. Read PAYMENT-REQUIRED and retry with PAYMENT-SIGNATURE.",
         "headers": {
             "PAYMENT-REQUIRED": {
                 "schema": {"type": "string"},
-                "description": "Base64 x402 PaymentRequired (v2).",
+                "description": "Base64 x402 PaymentRequired (v2 Exact, eip155:8453 USDC).",
             }
+        },
+    }
+    payment_ok = {
+        "description": "Settled. Body is the SKU JSON; PAYMENT-RESPONSE carries the Base tx hash.",
+        "headers": {
+            "PAYMENT-RESPONSE": {
+                "schema": {"type": "string"},
+                "description": "Base64 x402 settlement receipt.",
+            }
+        },
+    }
+    x402_meta = {
+        "asset": "USDC",
+        "assetContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "network": "eip155:8453",
+        "scheme": "exact",
+        "headers": {
+            "challenge": "PAYMENT-REQUIRED",
+            "proof": "PAYMENT-SIGNATURE",
+            "receipt": "PAYMENT-RESPONSE",
         },
     }
     for path, price in _PAID_OPENAPI_PATHS.items():
@@ -698,13 +766,28 @@ def custom_openapi() -> dict:
         for operation in item.values():
             if not isinstance(operation, dict):
                 continue
-            operation.setdefault("responses", {})["402"] = payment_required
-            operation["x-x402"] = {
-                "price": price,
-                "asset": "USDC",
-                "network": "eip155:8453",
-                "scheme": "exact",
+            responses = operation.setdefault("responses", {})
+            responses["402"] = payment_required
+            if "200" in responses and isinstance(responses["200"], dict):
+                responses["200"].setdefault("headers", {}).update(payment_ok["headers"])
+            operation["security"] = [{"x402": []}]
+            operation["x-x402"] = {"price": price, **x402_meta}
+            operation.setdefault("parameters", [])
+            names = {
+                (param.get("name"), param.get("in"))
+                for param in operation["parameters"]
+                if isinstance(param, dict)
             }
+            if ("PAYMENT-SIGNATURE", "header") not in names:
+                operation["parameters"].append(
+                    {
+                        "name": "PAYMENT-SIGNATURE",
+                        "in": "header",
+                        "required": False,
+                        "schema": {"type": "string"},
+                        "description": "Base64 JSON PaymentPayload. Omit to receive HTTP 402.",
+                    }
+                )
     app.openapi_schema = schema
     return schema
 

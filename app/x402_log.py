@@ -35,10 +35,10 @@ class X402TraceMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         path = request.url.path
         paid = is_paid_path(path)
+        has_sig = "True" if (
+            request.headers.get("payment-signature") or request.headers.get("x-payment")
+        ) else "False"
         if paid:
-            has_sig = bool(
-                request.headers.get("payment-signature") or request.headers.get("x-payment")
-            )
             log.info(
                 "x402 request %s %s payment_signature=%s",
                 request.method,
@@ -46,12 +46,20 @@ class X402TraceMiddleware(BaseHTTPMiddleware):
                 has_sig,
             )
         response = await call_next(request)
-        if paid and response.status_code == 402:
+        if paid:
             log.info(
-                "x402 402 PAYMENT-REQUIRED sent for %s %s",
+                "x402 response %s %s payment_signature=%s status=%s",
                 request.method,
                 path,
+                has_sig,
+                response.status_code,
             )
+            if response.status_code == 402:
+                log.info(
+                    "x402 402 PAYMENT-REQUIRED sent for %s %s",
+                    request.method,
+                    path,
+                )
         return response
 
 

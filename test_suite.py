@@ -156,6 +156,8 @@ class DiscoveryRouteTests(unittest.TestCase):
             "/llms.txt",
             "/openapi.json",
             "/.well-known/mcp",
+            "/.well-known/x402.txt",
+            "/.well-known/agent-card.json",
         ):
             self.assertIn(path, text)
         self.assertIn("$0.01", text)
@@ -212,6 +214,13 @@ class DiscoveryRouteTests(unittest.TestCase):
         self.assertIn("$0.01", scrape.get("summary", ""))
         self.assertEqual(scrape["x-x402"]["network"], "eip155:8453")
         self.assertEqual(scrape["x-x402"]["scheme"], "exact")
+        self.assertEqual(
+            scrape["x-x402"]["assetContract"],
+            "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        )
+        self.assertEqual(scrape["x-x402"]["headers"]["proof"], "PAYMENT-SIGNATURE")
+        self.assertIn("402", scrape["responses"])
+        self.assertEqual(spec["openapi"], "3.0.3")
 
     def test_catalog(self) -> None:
         response = self.client.get("/v1/catalog")
@@ -256,12 +265,20 @@ class DiscoveryRouteTests(unittest.TestCase):
         sitemap = self.client.get("/sitemap.xml")
         self.assertIn("application/xml", sitemap.headers["content-type"])
         self.assertIn("/llms-full.txt</loc>", sitemap.text)
+        self.assertIn("/.well-known/x402.txt</loc>", sitemap.text)
+        self.assertIn("/.well-known/agent-card.json</loc>", sitemap.text)
 
     def test_public_url_setting_rewrites_discovery(self) -> None:
-        from app.discovery import llms_full_txt, llms_txt, mcp_manifest
+        from app.discovery import agent_card, llms_full_txt, llms_txt, mcp_manifest, x402_txt
 
         custom = Settings(public_url="https://scraper.example.dev/")
-        for text in (llms_txt(custom), llms_full_txt(custom), str(mcp_manifest(custom))):
+        for text in (
+            llms_txt(custom),
+            llms_full_txt(custom),
+            x402_txt(custom),
+            str(mcp_manifest(custom)),
+            str(agent_card(custom)),
+        ):
             self.assertIn("https://scraper.example.dev/mcp", text)
             self.assertNotIn("onrender.com", text)
         self.assertIn("Host: scraper.example.dev", llms_full_txt(custom))
@@ -275,7 +292,16 @@ class DiscoveryRouteTests(unittest.TestCase):
         self.assertIn("/v1/extract-metadata", paths)
         self.assertIn("/v1/parse-pdf", paths)
         self.assertIn("/v1/deep-crawl", paths)
-        self.assertEqual(response.json()["info"]["x-x402"]["asset"], "USDC")
+        info_x402 = response.json()["info"]["x-x402"]
+        self.assertEqual(info_x402["asset"], "USDC")
+        self.assertEqual(
+            info_x402["assetContract"],
+            "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        )
+        self.assertEqual(info_x402["headers"]["challenge"], "PAYMENT-REQUIRED")
+        scrape = paths["/v1/scrape"]["get"]
+        self.assertEqual(scrape["x-x402"]["price"], "$0.01")
+        self.assertIn("PAYMENT-SIGNATURE", str(scrape.get("parameters")))
 
     def test_well_known_mcp(self) -> None:
         response = self.client.get("/.well-known/mcp")
@@ -291,6 +317,67 @@ class DiscoveryRouteTests(unittest.TestCase):
                 "/v1/deep-crawl",
             },
         )
+
+    def test_well_known_x402_txt(self) -> None:
+        response = self.client.get("/.well-known/x402.txt")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/plain", response.headers.get("content-type", ""))
+        text = response.text
+        self.assertIn("protocol: x402", text)
+        self.assertIn("network: eip155:8453", text)
+        self.assertIn("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", text)
+        self.assertIn("/v1/scrape $0.01 10000", text)
+        self.assertIn("/v1/summary $0.02 20000", text)
+        self.assertIn("/v1/extract-metadata $0.01 10000", text)
+        self.assertIn("/v1/parse-pdf $0.05 50000", text)
+        self.assertIn("/v1/deep-crawl $0.15 150000", text)
+        self.assertIn("/mcp", text)
+        self.assertIn("/llms.txt", text)
+        self.assertIn("/openapi.json", text)
+
+    def test_well_known_agent_card(self) -> None:
+        response = self.client.get("/.well-known/agent-card.json")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["protocol"], "x402")
+        self.assertEqual(body["payment"]["network"], "eip155:8453")
+        self.assertEqual(
+            body["payment"]["assetContract"],
+            "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        )
+        paths = {item["path"]: item["price"] for item in body["endpoints"]}
+        self.assertEqual(paths["/v1/scrape"], "$0.01")
+        self.assertEqual(paths["/v1/summary"], "$0.02")
+        self.assertEqual(paths["/v1/extract-metadata"], "$0.01")
+        self.assertEqual(paths["/v1/parse-pdf"], "$0.05")
+        self.assertEqual(paths["/v1/deep-crawl"], "$0.15")
+        self.assertIn("/mcp", body["mcp"]["url"])
+
+
+class PaymentSignatureLoggingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.client = TestClient(app)
+
+    def test_unpaid_v1_logs_signature_false_and_status(self) -> None:
+        with self.assertLogs("x402.shop", level="INFO") as captured:
+            response = self.client.get("/v1/scrape", params={"url": "https://example.com"})
+        blob = "\n".join(captured.output)
+        self.assertIn("payment_signature=False", blob)
+        self.assertIn(f"status={response.status_code}", blob)
+        self.assertIn("x402 response GET /v1/scrape", blob)
+
+    def test_signed_header_logs_signature_true(self) -> None:
+        with self.assertLogs("x402.shop", level="INFO") as captured:
+            self.client.get(
+                "/v1/scrape",
+                params={"url": "https://example.com"},
+                headers={"PAYMENT-SIGNATURE": "not-a-valid-payload"},
+            )
+        blob = "\n".join(captured.output)
+        self.assertIn("payment_signature=True", blob)
+        self.assertIn("status=", blob)
+        self.assertNotIn("payment_signature=False", blob)
 
 
 class PaidFourOhTwoTests(unittest.TestCase):

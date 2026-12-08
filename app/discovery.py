@@ -31,9 +31,11 @@ def llms_txt(settings: Settings) -> str:
         "",
         f"- [Health]({host}/health): GET /health — keep-alive liveness",
         f"- [Catalog]({host}/v1/catalog): GET /v1/catalog — machine-readable SKUs",
-        f"- [OpenAPI]({host}/openapi.json): GET /openapi.json — request/response schemas",
+        f"- [OpenAPI]({host}/openapi.json): GET /openapi.json — request/response schemas and x-x402 prices",
         f"- [MCP server]({host}/mcp): POST /mcp — Streamable HTTP MCP; tools/call paid via x402 in _meta",
         f"- [MCP]({host}/.well-known/mcp): GET /.well-known/mcp — agent tool card",
+        f"- [x402.txt]({host}/.well-known/x402.txt): GET /.well-known/x402.txt — protocol, Base USDC, SKU prices",
+        f"- [Agent card]({host}/.well-known/agent-card.json): GET /.well-known/agent-card.json — capabilities JSON",
         f"- [Plugin]({host}/.well-known/ai-plugin.json): GET /.well-known/ai-plugin.json",
         f"- [llms.txt]({host}/llms.txt): this file",
         f"- [llms-full.txt]({host}/llms-full.txt): full reference — schemas, x402 headers, sample payloads, USDC contract",
@@ -116,7 +118,8 @@ def llms_full_txt(settings: Settings) -> str:
         f"- Base URL: {host}",
         f"- MCP server (Streamable HTTP, stateless): {host}/mcp",
         f"- OpenAPI 3 spec: {host}/openapi.json · Swagger UI: {host}/docs",
-        f"- Short manifest: {host}/llms.txt · MCP tool card: {host}/.well-known/mcp",
+        f"- Short manifest: {host}/llms.txt · Full: {host}/llms-full.txt · MCP tool card: {host}/.well-known/mcp",
+        f"- Protocol card: {host}/.well-known/x402.txt · Agent card: {host}/.well-known/agent-card.json",
         f"- Machine catalog: {host}/v1/catalog",
         f"- Browser playground: {host}/#playground",
         "- Python client: `pip install x402-scraper` (PyPI package `x402-scraper`, import `x402_scraper`)",
@@ -461,5 +464,106 @@ def x402_openapi_extension(settings: Settings) -> dict:
             {"path": "GET /v1/parse-pdf", "price": "$0.05"},
             {"path": "GET /v1/deep-crawl", "price": "$0.15"},
         ],
+        "headers": {
+            "challenge": "PAYMENT-REQUIRED",
+            "proof": "PAYMENT-SIGNATURE",
+            "receipt": "PAYMENT-RESPONSE",
+        },
+        "assetContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
         "note": "Unpaid calls to paid paths return HTTP 402 with a PAYMENT-REQUIRED header.",
+    }
+
+
+def x402_txt(settings: Settings) -> str:
+    host = settings.public_url.rstrip("/")
+    asset = USDC[MAINNET][0]
+    lines = [
+        "protocol: x402",
+        "x402Version: 2",
+        "scheme: exact",
+        "network: eip155:8453",
+        "chain: Base mainnet",
+        "asset: USDC",
+        f"assetContract: {asset}",
+        "decimals: 6",
+        f"payTo: {settings.pay_to()}",
+        "headers.challenge: PAYMENT-REQUIRED",
+        "headers.proof: PAYMENT-SIGNATURE",
+        "headers.receipt: PAYMENT-RESPONSE",
+        "eip712.primaryType: TransferWithAuthorization",
+        "",
+        "sku: scrape.md GET/POST /v1/scrape $0.01 10000",
+        "sku: page.summary GET/POST /v1/summary $0.02 20000",
+        "sku: page.metadata GET/POST /v1/extract-metadata $0.01 10000",
+        "sku: doc.pdf GET/POST /v1/parse-pdf $0.05 50000",
+        "sku: site.crawl GET/POST /v1/deep-crawl $0.15 150000",
+        "",
+        f"mcp: {host}/mcp",
+        f"llms: {host}/llms.txt",
+        f"llmsFull: {host}/llms-full.txt",
+        f"openapi: {host}/openapi.json",
+        f"catalog: {host}/v1/catalog",
+        f"agentCard: {host}/.well-known/agent-card.json",
+        f"mcpCard: {host}/.well-known/mcp",
+        f"homepage: {host}",
+        "pypi: x402-scraper",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def agent_card(settings: Settings) -> dict:
+    host = settings.public_url.rstrip("/")
+    asset, _name, _ver, _chain, chain_name = USDC[MAINNET]
+    featured = [product for product in PRODUCTS if product.sku in FEATURED_SKUS]
+    return {
+        "name": "x402 Web Markdown Scraper",
+        "description": SCRAPE_DESCRIPTION,
+        "version": "0.5.0",
+        "homepage": host,
+        "documentation": f"{host}/llms-full.txt",
+        "openapi": f"{host}/openapi.json",
+        "mcp": {
+            "url": f"{host}/mcp",
+            "transport": "streamable-http",
+            "wellKnown": f"{host}/.well-known/mcp",
+        },
+        "pypi": "x402-scraper",
+        "protocol": "x402",
+        "x402Version": 2,
+        "payment": {
+            "scheme": "exact",
+            "network": "eip155:8453",
+            "chain": chain_name,
+            "asset": "USDC",
+            "assetContract": asset,
+            "decimals": 6,
+            "payTo": settings.pay_to(),
+            "headers": {
+                "challenge": "PAYMENT-REQUIRED",
+                "proof": "PAYMENT-SIGNATURE",
+                "receipt": "PAYMENT-RESPONSE",
+            },
+            "signing": "EIP-3009 TransferWithAuthorization (EIP-712)",
+        },
+        "capabilities": [
+            "url-to-markdown",
+            "executive-summary",
+            "opengraph-metadata",
+            "pdf-to-markdown",
+            "same-host-crawl",
+        ],
+        "endpoints": [
+            {
+                "sku": product.sku,
+                "name": product.name,
+                "path": product.path,
+                "methods": ["GET", "POST"],
+                "price": product.price,
+                "atomic": _atomic(product.price),
+                "url": f"{host}{product.path}",
+                "input": product.query_schema,
+            }
+            for product in featured
+        ],
     }
