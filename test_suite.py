@@ -72,6 +72,23 @@ def _sample_page() -> PageExtract:
     return page
 
 
+class AAColdStartPaywallTests(unittest.TestCase):
+    """Runs first (alphabetical). A cold process must answer a paid route with 402,
+    not 500, before anything (e.g. an MCP tools/call) has initialized the server."""
+
+    def test_first_paid_request_is_402(self) -> None:
+        from app.main import server as shared_server
+
+        self.assertFalse(getattr(shared_server, "_initialized", False), "server initialized at import")
+        response = TestClient(app).get("/v1/scrape", params={"url": "https://example.com"})
+        self.assertEqual(response.status_code, 402, response.text[:300])
+        self.assertTrue(getattr(shared_server, "_initialized", False))
+
+    def test_health_does_not_initialize(self) -> None:
+        response = TestClient(app).get("/health")
+        self.assertEqual(response.json(), {"status": "ok"})
+
+
 class PaywallBindingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.settings = Settings(
@@ -106,6 +123,10 @@ class PaywallBindingTests(unittest.TestCase):
         self.assertEqual(_pay_to(routes["GET /v1/scrape"]), other)
         fallback = paid_routes(Settings(payment_wallet_address="", x402_pay_to=TEST_WALLET))
         self.assertEqual(_pay_to(fallback["GET /v1/scrape"]), TEST_WALLET)
+        mixed = TEST_WALLET.lower()
+        checksummed = paid_routes(Settings(payment_wallet_address=mixed, x402_pay_to=""))
+        self.assertEqual(_pay_to(checksummed["GET /v1/scrape"]), TEST_WALLET)
+        self.assertEqual(Settings(payment_wallet_address=mixed).pay_to(), TEST_WALLET)
 
     def test_catalog_lists_featured_skus(self) -> None:
         paths = {product.path: product.price for product in PRODUCTS}
@@ -366,18 +387,28 @@ class PaymentSignatureLoggingTests(unittest.TestCase):
         self.assertIn("payment_signature=False", blob)
         self.assertIn(f"status={response.status_code}", blob)
         self.assertIn("x402 response GET /v1/scrape", blob)
+        self.assertIn("402_CHALLENGE_SENT", blob)
+        self.assertIn("sku=scrape.md", blob)
+        self.assertIn("price=$0.01", blob)
+        self.assertIn("network=eip155:8453", blob)
+        self.assertIn(f"payTo={Settings().pay_to()}", blob)
 
     def test_signed_header_logs_signature_true(self) -> None:
         with self.assertLogs("x402.shop", level="INFO") as captured:
-            self.client.get(
+            response = self.client.get(
                 "/v1/scrape",
                 params={"url": "https://example.com"},
                 headers={"PAYMENT-SIGNATURE": "not-a-valid-payload"},
             )
         blob = "\n".join(captured.output)
+        self.assertIn("PAYMENT_HEADER_RECEIVED", blob)
+        self.assertIn("prefix=not-a-valid-payload", blob)
         self.assertIn("payment_signature=True", blob)
         self.assertIn("status=", blob)
         self.assertNotIn("payment_signature=False", blob)
+        self.assertIn("SETTLEMENT_RESULT", blob)
+        body = response.json()
+        self.assertTrue(body.get("error") or body.get("error_reason"))
 
 
 class PaidFourOhTwoTests(unittest.TestCase):

@@ -12,13 +12,12 @@ from fastapi.responses import PlainTextResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
-from x402.http.middleware.fastapi import PaymentMiddlewareASGI
 from x402.http.paywall import create_paywall, evm_paywall
 from x402.http.types import PaywallConfig
 
 from app.cache import cache
 from app.catalog import PRODUCTS, public_catalog
-from app.config import get_settings
+from app.config import BASE_USDC, get_settings
 from app.crawl import deep_crawl
 from app.discovery import (
     agent_card,
@@ -44,7 +43,13 @@ from app.models import (
     TextResponse,
     TitleResponse,
 )
-from app.payments import paid_routes, paywall_is_testnet, resource_server, settlement_ready
+from app.payments import (
+    DeferredPaymentMiddlewareASGI,
+    paid_routes,
+    paywall_is_testnet,
+    resource_server,
+    settlement_ready,
+)
 from app.pdf import pdf_bytes_to_markdown
 from app.scraper import ScrapeError, fetch_bytes, fetch_page
 from app.summarize import executive_summary
@@ -114,7 +119,7 @@ class CoinbaseWalletCompatMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(
-    PaymentMiddlewareASGI,
+    DeferredPaymentMiddlewareASGI,
     routes=routes,
     server=server,
     paywall_provider=paywall,
@@ -324,7 +329,7 @@ async def index() -> str:
 
 @app.get("/health", tags=["Discovery"], summary="Liveness probe")
 async def health() -> dict[str, str]:
-    """Unpaid keep-alive probe. Do not put work here."""
+    """Unpaid keep-alive. No facilitator I/O so Render and uptime pings stay warm."""
     return {"status": "ok"}
 
 
@@ -750,7 +755,7 @@ def custom_openapi() -> dict:
     }
     x402_meta = {
         "asset": "USDC",
-        "assetContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "assetContract": BASE_USDC,
         "network": "eip155:8453",
         "scheme": "exact",
         "headers": {

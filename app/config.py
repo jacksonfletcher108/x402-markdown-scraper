@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from eth_utils import is_checksum_address, to_checksum_address
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from x402.schemas import Network
 
@@ -12,13 +13,29 @@ PLACEHOLDER_PAY_TO = {
 MAINNET: Network = "eip155:8453"
 SEPOLIA: Network = "eip155:84532"
 SOLANA: Network = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 MAINNET_FACILITATOR = "https://facilitator.payai.network"
 SEPOLIA_FACILITATOR = "https://x402.org/facilitator"
 CDP_FACILITATOR = "https://api.cdp.coinbase.com/platform/v2/x402"
+# Facilitator HTTP timeout per call (verify, settle). A paid request is
+# verify + handler (up to ~20s) + settle, so the client waits 120s to outlast it.
+DEFAULT_FACILITATOR_TIMEOUT = 45.0
+DEFAULT_CLIENT_TIMEOUT = 120.0
+PAYMENT_MAX_TIMEOUT_SECONDS = 300
 
 
 def is_placeholder_pay_to(address: str) -> bool:
     return address.strip().lower() in PLACEHOLDER_PAY_TO
+
+
+def checksum_evm(address: str) -> str:
+    value = address.strip()
+    if not value.startswith("0x") or len(value) != 42:
+        return value
+    try:
+        return to_checksum_address(value)
+    except Exception:
+        return value
 
 
 def is_usable_pay_to(address: str) -> bool:
@@ -26,9 +43,11 @@ def is_usable_pay_to(address: str) -> bool:
     if not value.startswith("0x") or len(value) != 42:
         return False
     try:
-        return int(value, 16) > 0x100
+        if int(value, 16) <= 0x100:
+            return False
     except ValueError:
         return False
+    return is_checksum_address(checksum_evm(value))
 
 
 def is_usable_solana(address: str) -> bool:
@@ -51,6 +70,7 @@ class Settings(BaseSettings):
     x402_price: str = "$0.01"
     facilitator_url: str = MAINNET_FACILITATOR
     sepolia_facilitator_url: str = SEPOLIA_FACILITATOR
+    facilitator_timeout_seconds: float = DEFAULT_FACILITATOR_TIMEOUT
     cdp_api_key_id: str | None = None
     cdp_api_key_secret: str | None = None
     evm_private_key: str | None = None
@@ -85,7 +105,7 @@ class Settings(BaseSettings):
         for candidate in (self.payment_wallet_address, self.x402_pay_to):
             value = candidate.strip()
             if value:
-                return value
+                return checksum_evm(value)
         return "0x0000000000000000000000000000000000000000"
 
     def solana_pay_to(self) -> str:

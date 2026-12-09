@@ -9,6 +9,8 @@ import httpx
 
 DEFAULT_BASE_URL = "https://x402-markdown-scraper.onrender.com"
 BASE_NETWORK = "eip155:8453"
+BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+DEFAULT_TIMEOUT = 120.0
 
 
 class ScraperError(RuntimeError):
@@ -27,10 +29,14 @@ class ScraperClient:
         base_url: str = DEFAULT_BASE_URL,
         *,
         private_key: str | None = None,
-        timeout: float = 30.0,
+        timeout: float = DEFAULT_TIMEOUT,
     ) -> None:
         self.base_url = base_url.rstrip("/")
-        self.private_key = (private_key or os.environ.get("EVM_PRIVATE_KEY") or "").strip() or None
+        self.private_key = (
+            private_key
+            or os.environ.get("EVM_PRIVATE_KEY")
+            or ""
+        ).strip() or None
         self.timeout = timeout
         self._http: httpx.AsyncClient | None = None
 
